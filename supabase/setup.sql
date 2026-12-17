@@ -1,0 +1,82 @@
+create or replace function public.assign_default_shop_role()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if coalesce(new.raw_app_meta_data ->> 'role', '') not in ('cashier', 'owner') then
+    new.raw_app_meta_data := coalesce(new.raw_app_meta_data, '{}'::jsonb)
+      || jsonb_build_object('role', 'cashier');
+  end if;
+  return new;
+end;
+$$;
+
+create or replace function public.sync_shop_user_profile()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  assigned_role text;
+begin
+  assigned_role := coalesce(new.raw_app_meta_data ->> 'role', 'cashier');
+  if assigned_role not in ('cashier', 'owner') then
+    assigned_role := 'cashier';
+  end if;
+  insert into public.shop_users (id, email, role)
+  values (new.id, coalesce(new.email, ''), assigned_role)
+  on conflict (id) do update
+  set email = excluded.email, role = excluded.role;
+  return new;
+end;
+$$;
+
+drop trigger if exists on_auth_user_created_assign_shop_role on auth.users;
+create trigger on_auth_user_created_assign_shop_role
+before insert or update of raw_app_meta_data on auth.users
+for each row execute function public.assign_default_shop_role();
+
+drop trigger if exists on_auth_user_created_sync_shop_profile on auth.users;
+create trigger on_auth_user_created_sync_shop_profile
+after insert or update of email, raw_app_meta_data on auth.users
+for each row execute function public.sync_shop_user_profile();
+
+alter table public.shop_users enable row level security;
+alter table public.products enable row level security;
+alter table public.sales enable row level security;
+alter table public.sale_items enable row level security;
+
+revoke all on public.shop_users, public.products, public.sales, public.sale_items from anon, authenticated;
+
+insert into public.products (name, price, stock)
+select sample.name, sample.price, sample.stock
+from (values
+  ('Arabica Coffee Beans', 12.50, 24),
+  ('Whole Milk', 2.80, 18),
+  ('Brown Sugar', 3.25, 30),
+  ('Green Tea', 6.40, 14),
+  ('Dark Chocolate', 4.75, 12),
+  ('Almond Biscuits', 5.20, 20),
+  ('Honey Jar', 8.90, 8),
+  ('Oat Milk', 3.60, 16),
+  ('Paper Cups', 7.50, 4),
+  ('Vanilla Syrup', 6.25, 3)
+) as sample(name, price, stock)
+where not exists (
+  select 1 from public.products existing where existing.name = sample.name
+);
+
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint where conname = 'shop_users_auth_user_fk'
+  ) then
+    alter table public.shop_users
+      add constraint shop_users_auth_user_fk
+      foreign key (id) references auth.users(id) on delete cascade;
+  end if;
+end;
+$$;
