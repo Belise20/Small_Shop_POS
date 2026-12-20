@@ -7,7 +7,10 @@ as $$
 begin
   if coalesce(new.raw_app_meta_data ->> 'role', '') not in ('cashier', 'owner') then
     new.raw_app_meta_data := coalesce(new.raw_app_meta_data, '{}'::jsonb)
-      || jsonb_build_object('role', 'cashier');
+      || jsonb_build_object('role', 'cashier', 'approved', false);
+  elsif coalesce(new.raw_app_meta_data ->> 'approved', 'false') <> 'true' then
+    new.raw_app_meta_data := coalesce(new.raw_app_meta_data, '{}'::jsonb)
+      || jsonb_build_object('approved', false);
   end if;
   return new;
 end;
@@ -21,15 +24,17 @@ set search_path = ''
 as $$
 declare
   assigned_role text;
+  is_approved boolean;
 begin
   assigned_role := coalesce(new.raw_app_meta_data ->> 'role', 'cashier');
   if assigned_role not in ('cashier', 'owner') then
     assigned_role := 'cashier';
   end if;
-  insert into public.shop_users (id, email, role)
-  values (new.id, coalesce(new.email, ''), assigned_role)
+  is_approved := coalesce(new.raw_app_meta_data ->> 'approved', 'false') = 'true';
+  insert into public.shop_users (id, email, role, is_approved)
+  values (new.id, coalesce(new.email, ''), assigned_role, is_approved)
   on conflict (id) do update
-  set email = excluded.email, role = excluded.role;
+  set email = excluded.email, role = excluded.role, is_approved = excluded.is_approved;
   return new;
 end;
 $$;

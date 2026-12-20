@@ -2,8 +2,10 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
 import { ArrowLeft, Boxes } from "lucide-react";
+import type { Session } from "@supabase/supabase-js";
+import { api } from "@/lib/api";
 import { getSupabase } from "@/lib/supabase";
 
 type Mode = "login" | "signup" | "forgot" | "reset";
@@ -15,11 +17,42 @@ const copy = {
   reset: { title: "Choose a new password", subtitle: "Use at least 8 characters for your new password.", submit: "Save new password" },
 };
 
+async function verifySession(session: Session, supabase: NonNullable<ReturnType<typeof getSupabase>>) {
+  const tokenRole = session.user.app_metadata.role;
+  if (tokenRole !== "owner" && tokenRole !== "cashier") {
+    await supabase.auth.signOut();
+    throw new Error("Your account is missing a shop role. Ask an owner to check the Supabase role setup.");
+  }
+  if (session.user.app_metadata.approved !== true) {
+    await supabase.auth.signOut();
+    throw new Error("Your cashier account is waiting for owner approval.");
+  }
+
+  const user = await api<{ role: string }>("/auth/me/");
+  if (user.role !== tokenRole) {
+    await supabase.auth.signOut();
+    throw new Error("Your shop role could not be verified. Sign in again or ask an owner to check your account.");
+  }
+}
+
 export function AuthForm({ mode }: { mode: Mode }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (mode === "login" && url.searchParams.get("error") === "role") {
+      setError("Your account is missing a shop role. Ask an owner to check the Supabase role setup.");
+    }
+
+    if (url.searchParams.has("email") || url.searchParams.has("password")) {
+      url.searchParams.delete("email");
+      url.searchParams.delete("password");
+      window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+    }
+  }, [mode]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -27,51 +60,65 @@ export function AuthForm({ mode }: { mode: Mode }) {
     setMessage("");
     setError("");
     const form = new FormData(event.currentTarget);
-    const supabase = getSupabase();
-    if (!supabase) {
-      setError("Authentication is not configured. Add the Supabase URL and anon key to the frontend environment.");
-      setBusy(false);
-      return;
-    }
-
     const email = String(form.get("email") ?? "").trim();
     const password = String(form.get("password") ?? "");
     const fullName = String(form.get("fullName") ?? "").trim();
-    let authError: string | null = null;
-    if (mode === "signup") {
-      const { data, error: resultError } = await supabase.auth.signUp({ email, password, options: { data: { full_name: fullName } } });
-      authError = resultError?.message ?? null;
-      if (!resultError && !data.session) {
-        setMessage("Check your email to confirm your account, then sign in. New accounts start with the cashier role.");
+    try {
+      const supabase = getSupabase();
+      if (!supabase) {
+        setError("Authentication is not configured. Add NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY to the frontend environment (Vercel Project Settings → Environment Variables for the live site), then redeploy.");
+        return;
       }
-    } else if (mode === "login") {
-      const { error: resultError } = await supabase.auth.signInWithPassword({ email, password });
-      authError = resultError?.message ?? null;
-    } else if (mode === "forgot") {
-      const { error: resultError } = await supabase.auth.resetPasswordForEmail(email, { redirectTo: `${window.location.origin}/auth/reset-password` });
-      authError = resultError?.message ?? null;
-      if (!resultError) setMessage("If an account exists for that address, a password reset link is on its way.");
-    } else {
-      const { error: resultError } = await supabase.auth.updateUser({ password });
-      authError = resultError?.message ?? null;
-      if (!resultError) setMessage("Your password has been updated. You can now sign in.");
-    }
 
-    if (authError) setError(authError);
-    else if (mode === "login") {
-      const { data } = await supabase.auth.getSession();
-      const role = data.session?.user.app_metadata.role;
-      if (role !== "owner" && role !== "cashier") {
-        await supabase.auth.signOut();
-        setError("Your account is missing a shop role. Ask an owner to check the Supabase role setup.");
-      } else {
+      if (mode === "signup") {
+        const { data, error: resultError } = await supabase.auth.signUp({
+          email,
+          password,
+          options: { data: { full_name: fullName } },
+        });
+        if (resultError) throw resultError;
+        if (!data.session) {
+          setMessage("Check your email to confirm your account. Then ask the owner to approve your cashier account before signing in.");
+          return;
+        }
+        await verifySession(data.session, supabase);
         router.replace("/app");
+        return;
       }
+
+      if (mode === "login") {
+        const { data, error: resultError } = await supabase.auth.signInWithPassword({ email, password });
+        if (resultError) throw resultError;
+        if (!data.session) throw new Error("Sign-in completed without an access session. Please try again.");
+        await verifySession(data.session, supabase);
+        router.replace("/app");
+        return;
+      }
+
+      if (mode === "forgot") {
+        const { error: resultError } = await supabase.auth.resetPasswordForEmail(email, {
+          redirectTo: `${window.location.origin}/auth/reset-password`,
+        });
+        if (resultError) throw resultError;
+        setMessage("If an account exists for that address, a password reset link is on its way.");
+        return;
+      }
+
+      const { error: resultError } = await supabase.auth.updateUser({ password });
+      if (resultError) throw resultError;
+      setMessage("Your password has been updated. You can now sign in.");
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Authentication could not be completed. Please try again.");
+    } finally {
+      setBusy(false);
     }
-    setBusy(false);
   }
 
   const current = copy[mode];
+  const formAction = mode === "signup" ? "/signup"
+    : mode === "forgot" ? "/forgot-password"
+    : mode === "reset" ? "/auth/reset-password"
+    : "/login";
   return (
     <main className="auth-page">
       <aside className="auth-side">
@@ -83,7 +130,7 @@ export function AuthForm({ mode }: { mode: Mode }) {
         <div className="auth-form">
           <Link className="text-link" href="/"><ArrowLeft size={14} style={{ verticalAlign: "middle", marginRight: 6 }} />Back to home</Link>
           <h2 style={{ marginTop: 28 }}>{current.title}</h2><p>{current.subtitle}</p>
-          <form onSubmit={submit}>
+          <form action={formAction} method="post" onSubmit={submit}>
             {mode === "signup" && <div className="field"><label htmlFor="fullName">Your name</label><input id="fullName" name="fullName" autoComplete="name" required maxLength={100} /></div>}
             {mode !== "reset" && <div className="field"><label htmlFor="email">Email address</label><input id="email" name="email" type="email" autoComplete="email" required /></div>}
             {mode !== "forgot" && <div className="field"><label htmlFor="password">{mode === "reset" ? "New password" : "Password"}</label><input id="password" name="password" type="password" autoComplete={mode === "login" ? "current-password" : "new-password"} minLength={8} required /></div>}

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { BarChart3, Boxes, CircleDollarSign, LayoutDashboard, LogOut, Menu, PackagePlus, ScanLine, X } from "lucide-react";
+import { BarChart3, Boxes, CircleDollarSign, LayoutDashboard, LogOut, Menu, PackagePlus, ScanLine, UsersRound, X } from "lucide-react";
 import { useAuth } from "@/components/AuthProvider";
 
 export function AppShell({ children }: { children: React.ReactNode }) {
@@ -35,12 +35,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     { href: "/app/inventory", label: "Inventory", icon: Boxes },
     ...(role === "owner" ? [{ href: "/app/inventory/new", label: "Add product", icon: PackagePlus }] : []),
     ...(role === "owner" ? [{ href: "/app/analytics", label: "Reports", icon: BarChart3 }] : []),
+    ...(role === "owner" ? [{ href: "/app/team", label: "Team approvals", icon: UsersRound }] : []),
   ];
   const heading = pathname.startsWith("/app/pos") ? "Point of sale"
     : pathname.startsWith("/app/sales") ? "Sales"
     : pathname.startsWith("/app/inventory/new") ? "Add product"
     : pathname.startsWith("/app/inventory") ? "Inventory"
     : pathname.startsWith("/app/analytics") ? "Reports"
+    : pathname.startsWith("/app/team") ? "Team approvals"
     : role === "owner" ? "Owner dashboard" : "Cashier dashboard";
   const email = session.user.email ?? "Shop team member";
 

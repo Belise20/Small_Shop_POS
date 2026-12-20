@@ -13,6 +13,7 @@ class ShopUser(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     email = models.EmailField(blank=True)
     role = models.CharField(max_length=16, choices=ROLE_CHOICES, default='cashier')
+    is_approved = models.BooleanField(default=False)
 
     class Meta:
         db_table = 'shop_users'

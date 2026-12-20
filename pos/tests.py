@@ -1,5 +1,6 @@
 import uuid
 from decimal import Decimal
+from unittest.mock import patch
 
 from rest_framework import status
 from rest_framework.test import APITestCase
@@ -14,11 +15,13 @@ class PointOfSaleAPITests(APITestCase):
             id=uuid.uuid4(),
             email='cashier@example.com',
             role='cashier',
+            is_approved=True,
         )
         self.owner = ShopUser.objects.create(
             id=uuid.uuid4(),
             email='owner@example.com',
             role='owner',
+            is_approved=True,
         )
         self.product = Product.objects.create(name='Coffee', price='4.25', stock=8)
         self.client.force_authenticate(user=self.cashier)
@@ -94,6 +97,32 @@ class PointOfSaleAPITests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
         self.assertEqual(response.data['name'], 'Tea')
         self.assertEqual(Product.objects.get(name='Tea').stock, 7)
+
+    def test_cashier_cannot_view_pending_cashier_accounts(self):
+        response = self.client.get('/api/auth/cashiers/pending/')
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_owner_can_view_pending_cashier_accounts(self):
+        self.client.force_authenticate(user=self.owner)
+        pending = ShopUser.objects.create(email='pending@example.com', role='cashier')
+
+        response = self.client.get('/api/auth/cashiers/pending/')
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data, [{'id': str(pending.id), 'email': pending.email}])
+
+    @patch('pos.views._update_supabase_user_metadata')
+    def test_owner_approval_updates_supabase_and_local_account(self, update_metadata):
+        self.client.force_authenticate(user=self.owner)
+        pending = ShopUser.objects.create(email='pending@example.com', role='cashier')
+
+        response = self.client.post(f'/api/auth/cashiers/{pending.id}/approve/')
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        update_metadata.assert_called_once_with(pending.id, {'role': 'cashier', 'approved': True})
+        pending.refresh_from_db()
+        self.assertTrue(pending.is_approved)
 
     def test_cashier_analytics_counts_only_their_sales(self):
         Sale.objects.create(total='10.00', cashier=self.cashier, created_at=timezone.now())

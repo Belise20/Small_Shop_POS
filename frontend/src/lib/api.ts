@@ -12,7 +12,7 @@ export class ApiError extends Error {
 }
 
 export async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
-  if (!API_URL) throw new ApiError("The API URL is not configured.", 0);
+  if (!API_URL) throw new ApiError("The API URL is not configured. Set NEXT_PUBLIC_API_URL in the frontend environment.", 0);
   const supabase = getSupabase();
   if (!supabase) throw new ApiError("Supabase authentication is not configured.", 0);
   const { data, error } = await supabase.auth.getSession();

@@ -1,5 +1,11 @@
 from collections import defaultdict
 from decimal import Decimal, InvalidOperation
+import json
+import logging
+import os
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlparse
+from urllib.request import Request, urlopen
 
 from django.db import DataError, transaction
 from django.db.models import Count, Sum
@@ -8,11 +14,92 @@ from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.decorators import api_view
-from rest_framework.exceptions import PermissionDenied
+from rest_framework.exceptions import APIException, PermissionDenied
 from rest_framework.response import Response
 
-from .models import Product, Sale, SaleItem
+from .models import Product, Sale, SaleItem, ShopUser
 from .serializers import ProductSerializer
+
+logger = logging.getLogger(__name__)
+
+
+class SupabaseAdminUnavailable(APIException):
+    status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+    default_detail = 'Cashier approval is not configured on the API server.'
+
+
+class SupabaseAdminError(APIException):
+    status_code = status.HTTP_502_BAD_GATEWAY
+    default_detail = 'Supabase could not update the cashier account. Check the API logs and Supabase configuration.'
+
+
+@api_view(['GET'])
+def auth_me(request):
+    return Response(
+        {
+            'id': str(request.user.id),
+            'email': request.user.email,
+            'role': request.user.role,
+        }
+    )
+
+
+@api_view(['GET'])
+def pending_cashiers(request):
+    _require_owner(request)
+    cashiers = ShopUser.objects.filter(role='cashier', is_approved=False).order_by('email')
+    return Response([
+        {'id': str(cashier.id), 'email': cashier.email}
+        for cashier in cashiers
+    ])
+
+
+def _update_supabase_user_metadata(user_id, metadata):
+    supabase_url = os.getenv('SUPABASE_URL', '').rstrip('/')
+    service_key = os.getenv('SUPABASE_SERVICE_ROLE_KEY', '')
+    parsed_url = urlparse(supabase_url)
+    if parsed_url.scheme != 'https' or not parsed_url.netloc or not service_key:
+        raise SupabaseAdminUnavailable(
+            'Cashier approval is not configured. Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY on the API server.'
+        )
+
+    url = f'{supabase_url}/auth/v1/admin/users/{user_id}'
+    headers = {
+        'apikey': service_key,
+        'Authorization': f'Bearer {service_key}',
+        'Content-Type': 'application/json',
+    }
+
+    def request(method, body=None):
+        data = json.dumps(body).encode('utf-8') if body is not None else None
+        admin_request = Request(url, data=data, headers=headers, method=method)
+        try:
+            with urlopen(admin_request, timeout=10) as response:
+                response_body = response.read().decode('utf-8')
+                return json.loads(response_body) if response_body else {}
+        except (HTTPError, URLError, TimeoutError, json.JSONDecodeError) as error:
+            logger.error('Supabase admin request failed (%s): %s', method, error)
+            raise SupabaseAdminError() from error
+
+    user = request('GET')
+    app_metadata = user.get('app_metadata')
+    if not isinstance(app_metadata, dict):
+        app_metadata = {}
+    app_metadata.update(metadata)
+    request('PUT', {'app_metadata': app_metadata})
+
+
+@api_view(['POST'])
+def approve_cashier(request, pk):
+    _require_owner(request)
+    cashier = get_object_or_404(ShopUser, pk=pk, role='cashier')
+    if cashier.is_approved:
+        return Response({'error': 'This cashier account has already been approved.'}, status=status.HTTP_409_CONFLICT)
+
+    _update_supabase_user_metadata(cashier.id, {'role': 'cashier', 'approved': True})
+    cashier.is_approved = True
+    cashier.save(update_fields=['is_approved'])
+    return Response({'id': str(cashier.id), 'email': cashier.email, 'approved': True})
 
 
 def _money(value):
