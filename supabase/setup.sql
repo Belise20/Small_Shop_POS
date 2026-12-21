@@ -49,6 +49,9 @@ create trigger on_auth_user_created_sync_shop_profile
 after insert or update of email, raw_app_meta_data on auth.users
 for each row execute function public.sync_shop_user_profile();
 
+update auth.users
+set raw_app_meta_data = coalesce(raw_app_meta_data, '{}'::jsonb);
+
 alter table public.shop_users enable row level security;
 alter table public.products enable row level security;
 alter table public.sales enable row level security;

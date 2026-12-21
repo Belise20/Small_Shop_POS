@@ -29,7 +29,7 @@ A role-aware point-of-sale and inventory application. The Next.js client handles
    Set `SUPABASE_JWT_SECRET` on the Django server only if the Supabase project uses HS256 signing. Asymmetric ES256/RS256 projects use the project's JWKS endpoint.
 
 4. Run `python manage.py migrate`.
-5. In Supabase SQL Editor, run `supabase/setup.sql` **after the migrations**. This installs the default cashier role/profile triggers, requires owner approval for new cashiers, locks direct client access to the app tables, and inserts ten sample products.
+5. In Supabase SQL Editor, run `supabase/setup.sql` **after the migrations**. This installs the default cashier role/profile triggers, backfills existing accounts that have no role as unapproved cashiers, requires owner approval for new cashiers, locks direct client access to the app tables, and inserts ten sample products. It is safe to rerun to repair profiles for accounts created before the triggers were installed.
 6. Start the API with `python manage.py runserver` and the client from `frontend/` with `npm install` then `npm run dev`.
 7. Create the owner account at `http://localhost:3000/signup` with the display name `Owner1` and the owner's email. New accounts start as unapproved cashiers. In Supabase SQL Editor, grant the owner role and approval to that account:
 
@@ -40,7 +40,7 @@ A role-aware point-of-sale and inventory application. The Next.js client handles
    where email = 'owner@example.com';
    ```
 
-   Replace the example email with the owner's email, then sign in again to receive the owner role. Do not put an owner role selector on public sign-up. The owner can approve cashiers from **Team approvals** after setting `SUPABASE_SERVICE_ROLE_KEY` on the Django server.
+   Replace the example email with the owner's email, then sign in again to receive the owner role. If sign-in reports a missing shop role, run `supabase/setup.sql` first, then run this owner-grant query for the owner's exact email and sign in again. Do not put an owner role selector on public sign-up. The owner can approve cashiers from **Team approvals** after setting `SUPABASE_SERVICE_ROLE_KEY` on the Django server.
 
 ## API contract
 
@@ -70,7 +70,7 @@ Successful checkout returns **201 Created**, with the server-calculated total, c
 The frontend and API are separate deployments:
 
 1. Deploy the API on Render using the included `render.yaml`. Set `DATABASE_URL` to the Supabase PostgreSQL connection string, `SUPABASE_URL` to the project URL, `SUPABASE_SERVICE_ROLE_KEY` to the Supabase service-role key, and `CORS_ALLOWED_ORIGINS` / `CSRF_TRUSTED_ORIGINS` to the exact Vercel origin. Keep the service-role key on the server only.
-2. After Render runs migrations, execute `supabase/setup.sql` in the Supabase SQL Editor. Enable email sign-up, set the Supabase Site URL to your Vercel URL, and allow the password recovery redirect `https://YOUR-FRONTEND.vercel.app/auth/reset-password`.
+2. After Render runs migrations, execute `supabase/setup.sql` in the Supabase SQL Editor. This also repairs existing role-less accounts as unapproved cashiers. Enable email sign-up, set the Supabase Site URL to your Vercel URL, and allow the password recovery redirect `https://YOUR-FRONTEND.vercel.app/auth/reset-password`.
 3. In Vercel, import the repository and set its **Root Directory** to `frontend`. Configure `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `NEXT_PUBLIC_API_URL` (the Render API URL), and `NEXT_PUBLIC_CURRENCY`, then deploy.
 4. Configure the Vercel environment variables for **Production, Preview, and Development** as needed, then redeploy. Sign up the owner using display name `Owner1`, and grant owner access using the SQL shown above. Cashier sign-ups remain blocked until the owner approves them from Team approvals.
 
