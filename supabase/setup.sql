@@ -50,7 +50,14 @@ after insert or update of email, raw_app_meta_data on auth.users
 for each row execute function public.sync_shop_user_profile();
 
 update auth.users
-set raw_app_meta_data = coalesce(raw_app_meta_data, '{}'::jsonb);
+set raw_app_meta_data = coalesce(raw_app_meta_data, '{}'::jsonb)
+where coalesce(raw_app_meta_data ->> 'role', '') not in ('cashier', 'owner')
+   or raw_app_meta_data ->> 'approved' is null
+   or not exists (
+     select 1
+     from public.shop_users existing
+     where existing.id = auth.users.id
+   );
 
 alter table public.shop_users enable row level security;
 alter table public.products enable row level security;
