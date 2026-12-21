@@ -1,3 +1,25 @@
+do $$
+declare
+  missing_tables text;
+begin
+  select string_agg(required.table_name, ', ')
+  into missing_tables
+  from (values
+    ('shop_users'),
+    ('products'),
+    ('sales'),
+    ('sale_items')
+  ) as required(table_name)
+  where to_regclass(format('public.%I', required.table_name)) is null;
+
+  if missing_tables is not null then
+    raise exception
+      'Required application tables are missing: %. Run Django migrations against this Supabase project with `python manage.py migrate`, then rerun supabase/setup.sql.',
+      missing_tables;
+  end if;
+end;
+$$;
+
 create or replace function public.assign_default_shop_role()
 returns trigger
 language plpgsql
