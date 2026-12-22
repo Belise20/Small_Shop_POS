@@ -4,7 +4,7 @@ import { getSupabase } from "@/lib/supabase";
 
 const API_URL = (
   process.env.NEXT_PUBLIC_API_URL?.trim() ||
-  "https://small-shop-pos.onrender.com"
+  "https://small-shop-pos-aevn.onrender.com"
 ).replace(/\/$/, "");
 
 export class ApiError extends Error {
