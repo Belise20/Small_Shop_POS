@@ -2,7 +2,10 @@
 
 import { getSupabase } from "@/lib/supabase";
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "");
+const API_URL = (
+  process.env.NEXT_PUBLIC_API_URL?.trim() ||
+  "https://small-shop-pos.onrender.com"
+).replace(/\/$/, "");
 
 export class ApiError extends Error {
   constructor(message: string, public status: number) {
